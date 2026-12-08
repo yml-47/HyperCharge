@@ -4,7 +4,7 @@ import android.annotation.SuppressLint
 import com.highcapable.yukihookapi.YukiHookAPI
 import com.highcapable.yukihookapi.hook.factory.configs
 import com.highcapable.yukihookapi.hook.factory.encase
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import com.highcapable.yukihookapi.hook.xposed.event.HookFrameworkEvents
 import com.highcapable.yukihookapi.hook.xposed.prefs.data.PrefsData
 import com.hypercharge.config.ChargeConfig
@@ -63,11 +63,11 @@ object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
      * 在系统启动早期触发，可用于注册全局资源和日志。
      */
     override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam?) {
-        YLog.info(TAG, "========================================")
-        YLog.info(TAG, "HyperCharge v$VERSION — Zygote 初始化")
-        YLog.info(TAG, "设备: 红米K80至尊 (天玑9400+)")
-        YLog.info(TAG, "系统: HyperOS (Android 14)")
-        YLog.info(TAG, "========================================")
+        Log.i(TAG, "========================================")
+        Log.i(TAG, "HyperCharge v$VERSION — Zygote 初始化")
+        Log.i(TAG, "设备: 红米K80至尊 (天玑9400+)")
+        Log.i(TAG, "系统: HyperOS (Android 14)")
+        Log.i(TAG, "========================================")
     }
 
     /**
@@ -80,7 +80,7 @@ object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         // ── 仅处理 system_server ──
         if (lpparam.packageName != SYSTEM_SERVER) return
 
-        YLog.info(TAG, ">>> system_server 已加载，开始注册 Hook")
+        Log.i(TAG, ">>> system_server 已加载，开始注册 Hook")
 
         // ═══════════════════════════════════
         // YukiHookAPI 配置入口
@@ -97,7 +97,7 @@ object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 // 加载配置（首次运行写入默认值）
                 loadAppHelper()
                 val config = ChargeConfig.load()
-                YLog.info(TAG, "配置加载: powerLevel=${config.powerLevel}, " +
+                Log.i(TAG, "配置加载: powerLevel=${config.powerLevel}, " +
                     "tempThreshold=${config.tempThreshold}°C")
 
                 // ═══════════════════════════════════
@@ -105,24 +105,24 @@ object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 // ═══════════════════════════════════
 
                 // 1. BatteryService — 充电策略拦截（核心）
-                YLog.info(TAG, "[1/4] 注册 BatteryServiceHook")
+                Log.i(TAG, "[1/4] 注册 BatteryServiceHook")
                 BatteryServiceHook.register()
 
                 // 2. PowerManagerService — 亮屏降功率拦截
-                YLog.info(TAG, "[2/4] 注册 PowerManagerHook")
+                Log.i(TAG, "[2/4] 注册 PowerManagerHook")
                 PowerManagerHook.register()
 
                 // 3. MTK Charger — sysfs 直接控制
-                YLog.info(TAG, "[3/4] 注册 MtkChargerHook")
+                Log.i(TAG, "[3/4] 注册 MtkChargerHook")
                 MtkChargerHook.register()
 
                 // 4. ThermalEngine — 温控拦截
-                YLog.info(TAG, "[4/4] 注册 ThermalEngineHook")
+                Log.i(TAG, "[4/4] 注册 ThermalEngineHook")
                 ThermalEngineHook.register()
 
-                YLog.info(TAG, "========================================")
-                YLog.info(TAG, "HyperCharge 全部 Hook 注册完成 ✅")
-                YLog.info(TAG, "========================================")
+                Log.i(TAG, "========================================")
+                Log.i(TAG, "HyperCharge 全部 Hook 注册完成 ✅")
+                Log.i(TAG, "========================================")
             }
         }
 
@@ -132,8 +132,8 @@ object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         HookFrameworkEvents.configs {
             // 模块被 LSPosed 激活时打印信息
             onModuleActivate {
-                YLog.info(TAG, "HyperCharge 模块已激活 (v$VERSION)")
-                YLog.info(TAG, "作用域: android (system_server)")
+                Log.i(TAG, "HyperCharge 模块已激活 (v$VERSION)")
+                Log.i(TAG, "作用域: android (system_server)")
             }
         }
     }
@@ -146,9 +146,9 @@ object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         try {
             // 确保配置目录存在
             val config = ChargeConfig.load()
-            YLog.debug(TAG, "配置初始化完成: $config")
+            Log.d(TAG, "配置初始化完成: $config")
         } catch (e: Exception) {
-            YLog.error(TAG, "配置加载异常: ${e.message}")
+            Log.e(TAG, "配置加载异常: ${e.message}")
         }
     }
 }

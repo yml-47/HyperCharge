@@ -2,7 +2,7 @@ package com.hypercharge.hook
 
 import com.highcapable.yukihookapi.hook.factory.field
 import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import com.highcapable.yukihookapi.hook.type.android.BatteryPropertiesClass
 import com.highcapable.yukihookapi.hook.type.java.IntType
 import com.hypercharge.config.ChargeConfig
@@ -48,13 +48,13 @@ object BatteryServiceHook {
      * 仅在 system_server 进程中执行。
      */
     fun register() {
-        YLog.info("HyperCharge", "BatteryServiceHook: 开始注册 Hook (MTK 天玑平台)")
+        Log.i("HyperCharge", "BatteryServiceHook: 开始注册 Hook (MTK 天玑平台)")
 
         hookProcessValuesLocked()
         hookUpdate()
         startMonitorThread()
 
-        YLog.info("HyperCharge", "BatteryServiceHook: Hook 注册完成")
+        Log.i("HyperCharge", "BatteryServiceHook: Hook 注册完成")
     }
 
     // ══════════════════════════════════════════
@@ -76,7 +76,7 @@ object BatteryServiceHook {
                 name = "processValuesLocked"
                 param(IntType) // boolean 在字节码中为 int
             }.after {
-                YLog.debug("HyperCharge", "processValuesLocked 被调用，应用充电策略覆盖")
+                Log.d("HyperCharge", "processValuesLocked 被调用，应用充电策略覆盖")
 
                 val config = ChargeConfig.load()
                 if (!config.enabled) return@after
@@ -93,7 +93,7 @@ object BatteryServiceHook {
                     // 温度超标 → 降一档
                     effectiveLevel = powerLevel.lowerOneStep()
                     throttled = true
-                    YLog.warn("HyperCharge",
+                    Log.w("HyperCharge",
                         "温控: 温度 ${currentTemp}°C >= 阈值 ${config.tempThreshold}°C，" +
                         "功率 ${powerLevel.label} → ${effectiveLevel.label}"
                     )
@@ -102,7 +102,7 @@ object BatteryServiceHook {
                     // 温度回落到阈值-2°C → 恢复选定档位
                     effectiveLevel = powerLevel
                     throttled = false
-                    YLog.info("HyperCharge",
+                    Log.i("HyperCharge",
                         "温控恢复: 温度 ${currentTemp}°C <= ${config.tempThreshold - 2f}°C，" +
                         "恢复 ${powerLevel.label}"
                     )
@@ -127,7 +127,7 @@ object BatteryServiceHook {
                             .set(effectiveLevel.inputCurrentMax / 1000) // 转换为 mA
                     }
                 } catch (e: Exception) {
-                    YLog.debug("HyperCharge", "修改 mBatteryProps 失败: ${e.message}")
+                    Log.d("HyperCharge", "修改 mBatteryProps 失败: ${e.message}")
                 }
 
                 // ── 收集并写入监控数据 ──
@@ -174,12 +174,12 @@ object BatteryServiceHook {
                     batteryProps?.field { name = "chargerAcCurrentLimit" }
                         ?.set(powerLevel.inputCurrentMax / 1000) // mA
 
-                    YLog.debug("HyperCharge",
+                    Log.d("HyperCharge",
                         "update: 覆盖充电电流限制 → ${powerLevel.inputCurrentMax / 1000}mA " +
                         "(档位: ${powerLevel.label})"
                     )
                 } catch (e: Exception) {
-                    YLog.debug("HyperCharge", "update 覆盖失败: ${e.message}")
+                    Log.d("HyperCharge", "update 覆盖失败: ${e.message}")
                 }
             }
         }
@@ -206,12 +206,12 @@ object BatteryServiceHook {
                 File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0")
             } catch (_: Exception) { }
 
-            YLog.debug("HyperCharge",
+            Log.d("HyperCharge",
                 "sysfs: constant_charge_current_max=${level.chargeCurrentMax}, " +
                 "input_current_max=${level.inputCurrentMax} (${level.label})"
             )
         } catch (e: Exception) {
-            YLog.error("HyperCharge", "sysfs 写入失败: ${e.message}")
+            Log.e("HyperCharge", "sysfs 写入失败: ${e.message}")
         }
     }
 
@@ -227,7 +227,7 @@ object BatteryServiceHook {
         if (monitorRunning) return
         monitorRunning = true
         monitorThread = Thread({
-            YLog.info("HyperCharge", "监控线程启动")
+            Log.i("HyperCharge", "监控线程启动")
             while (monitorRunning) {
                 try {
                     val config = ChargeConfig.load()
@@ -241,11 +241,11 @@ object BatteryServiceHook {
                 } catch (e: InterruptedException) {
                     break
                 } catch (e: Exception) {
-                    YLog.debug("HyperCharge", "监控采集异常: ${e.message}")
+                    Log.d("HyperCharge", "监控采集异常: ${e.message}")
                     Thread.sleep(2000)
                 }
             }
-            YLog.info("HyperCharge", "监控线程退出")
+            Log.i("HyperCharge", "监控线程退出")
         }, "HyperCharge-Monitor").apply {
             isDaemon = true
             start()

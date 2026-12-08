@@ -44,7 +44,7 @@ object ChargeMonitor {
     fun readLevel(): Int = readInt(MtkSysfsNodes.CAPACITY)
 
     /** 充电状态字符串 */
-    fun readStatus(): String = readStr(MtkSysfsNodes.STATUS)
+    fun readChargeStatus(): String = readStr(MtkSysfsNodes.STATUS)
 
     // ═══════════════ 复合采集 ═══════════════
 
@@ -57,7 +57,7 @@ object ChargeMonitor {
         val current = readCurrent()
         val temp = readTemp()
         val level = readLevel()
-        val status = readStatus()
+        val status = readChargeStatus()
         val power = voltage * (current / 1000f) // mA→A 换算
 
         // 判断是否为充电状态

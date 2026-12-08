@@ -1,6 +1,6 @@
 package com.hypercharge.hook
 
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import com.hypercharge.config.ChargeConfig
 import com.hypercharge.config.PowerLevel
 import com.hypercharge.monitor.MtkSysfsNodes
@@ -35,7 +35,7 @@ object MtkChargerHook {
     private const val SAFE_VOLTAGE_MAX = 4_450_000
 
     fun register() {
-        YLog.info("HyperCharge", "MtkChargerHook: MTK 平台充电控制已就绪")
+        Log.i("HyperCharge", "MtkChargerHook: MTK 平台充电控制已就绪")
         // MTK 平台主要通过 sysfs 直接控制，Java Hook 为辅
         // 核心控制逻辑已在 BatteryServiceHook.applyChargeCurrent() 中实现
         // 此处保留扩展点，用于后续适配更多 MTK 特性
@@ -56,11 +56,11 @@ object MtkChargerHook {
         for (path in nodes) {
             val file = File(path)
             if (file.exists() && file.canWrite()) {
-                YLog.info("HyperCharge", "sysfs 节点可写: $path")
+                Log.i("HyperCharge", "sysfs 节点可写: $path")
             } else if (file.exists()) {
-                YLog.warn("HyperCharge", "sysfs 节点存在但不可写: $path，需要在 system_server 上下文中运行")
+                Log.w("HyperCharge", "sysfs 节点存在但不可写: $path，需要在 system_server 上下文中运行")
             } else {
-                YLog.warn("HyperCharge", "sysfs 节点不存在: $path，可能不兼容此设备")
+                Log.w("HyperCharge", "sysfs 节点不存在: $path，可能不兼容此设备")
             }
         }
     }
@@ -74,7 +74,7 @@ object MtkChargerHook {
             File(MtkSysfsNodes.INPUT_CURRENT_MAX).writeText(level.inputCurrentMax.toString())
             File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0")
         } catch (e: Exception) {
-            YLog.error("HyperCharge", "MtkChargerHook 强制写入失败: ${e.message}")
+            Log.e("HyperCharge", "MtkChargerHook 强制写入失败: ${e.message}")
         }
     }
 
@@ -85,9 +85,9 @@ object MtkChargerHook {
     fun restoreDefault() {
         try {
             File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0")
-            YLog.info("HyperCharge", "MtkChargerHook: 已恢复系统默认充电控制")
+            Log.i("HyperCharge", "MtkChargerHook: 已恢复系统默认充电控制")
         } catch (e: Exception) {
-            YLog.debug("HyperCharge", "恢复默认失败: ${e.message}")
+            Log.d("HyperCharge", "恢复默认失败: ${e.message}")
         }
     }
 }

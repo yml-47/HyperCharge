@@ -1,6 +1,8 @@
 package com.hypercharge.hook
 
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
+import com.highcapable.yukihookapi.hook.factory.field
+import com.highcapable.yukihookapi.hook.factory.method
 import com.hypercharge.config.ChargeConfig
 import com.hypercharge.config.PowerLevel
 import com.hypercharge.monitor.ChargeMonitor
@@ -34,12 +36,12 @@ object ThermalEngineHook {
     private const val MTK_THERMAL_SERVICE = "vendor.mediatek.hardware.thermal.V2_0.IThermal"
 
     fun register() {
-        YLog.info("HyperCharge", "ThermalEngineHook: 开始注册 Hook (MTK 平台)")
+        Log.i("HyperCharge", "ThermalEngineHook: 开始注册 Hook (MTK 平台)")
 
         hookThermalThrottling()
         hookMtkThermal()
 
-        YLog.info("HyperCharge", "ThermalEngineHook: Hook 注册完成")
+        Log.i("HyperCharge", "ThermalEngineHook: Hook 注册完成")
     }
 
     /**
@@ -65,11 +67,11 @@ object ThermalEngineHook {
                         else config.powerLevel
                     )
                     MtkChargerHook.forceApply(level)
-                    YLog.debug("HyperCharge", "ThermalEngine: 温控通知拦截，维持模块设定 ${level.label}")
+                    Log.d("HyperCharge", "ThermalEngine: 温控通知拦截，维持模块设定 ${level.label}")
                 }
             }
         } catch (e: Exception) {
-            YLog.warn("HyperCharge", "ThermalManagerService Hook 失败: ${e.message}，继续使用 sysfs 直控")
+            Log.w("HyperCharge", "ThermalManagerService Hook 失败: ${e.message}，继续使用 sysfs 直控")
         }
     }
 
@@ -98,7 +100,7 @@ object ThermalEngineHook {
                 }
             }
         } catch (e: Exception) {
-            YLog.debug("HyperCharge", "MTK Thermal HAL Hook 不可用 (HAL native 实现): ${e.message}")
+            Log.d("HyperCharge", "MTK Thermal HAL Hook 不可用 (HAL native 实现): ${e.message}")
             // 不报错，sysfs 直控作为后备方案
         }
     }

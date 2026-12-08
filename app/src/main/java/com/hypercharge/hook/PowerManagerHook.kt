@@ -1,6 +1,8 @@
 package com.hypercharge.hook
 
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
+import com.highcapable.yukihookapi.hook.factory.field
+import com.highcapable.yukihookapi.hook.factory.method
 import com.highcapable.yukihookapi.hook.type.java.BooleanType
 import com.highcapable.yukihookapi.hook.type.java.IntType
 import com.hypercharge.config.ChargeConfig
@@ -45,13 +47,13 @@ object PowerManagerHook {
     private var isScreenOn = false
 
     fun register() {
-        YLog.info("HyperCharge", "PowerManagerHook: 开始注册 Hook")
+        Log.i("HyperCharge", "PowerManagerHook: 开始注册 Hook")
 
         hookUpdateWakefulness()
         hookUpdatePowerState()
         hookSetPowerMode()
 
-        YLog.info("HyperCharge", "PowerManagerHook: Hook 注册完成")
+        Log.i("HyperCharge", "PowerManagerHook: Hook 注册完成")
     }
 
     // ══════════════════════════════════════════
@@ -87,11 +89,11 @@ object PowerManagerHook {
 
             if (isScreenOn && !wasScreenOn) {
                 // 屏幕刚亮 → 立即写入充电电流，对抗系统降流
-                YLog.info("HyperCharge", "屏幕亮起，立即恢复充电功率")
+                Log.i("HyperCharge", "屏幕亮起，立即恢复充电功率")
                 applyConfigToSysfs(config)
             } else if (!isScreenOn && wasScreenOn) {
                 // 屏幕刚灭 → 记录状态
-                YLog.debug("HyperCharge", "屏幕熄灭")
+                Log.d("HyperCharge", "屏幕熄灭")
             }
         }
     }
@@ -145,7 +147,7 @@ object PowerManagerHook {
 
             // MODE_LOW_POWER = 1，省电模式
             if (mode == 1) {
-                YLog.info("HyperCharge", "检测到省电模式变化，维持充电功率")
+                Log.i("HyperCharge", "检测到省电模式变化，维持充电功率")
                 applyConfigToSysfs(config)
             }
         }
@@ -165,7 +167,7 @@ object PowerManagerHook {
             File(MtkSysfsNodes.INPUT_CURRENT_MAX).writeText(level.inputCurrentMax.toString())
             try { File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0") } catch (_: Exception) { }
         } catch (e: Exception) {
-            YLog.debug("HyperCharge", "PowerManagerHook sysfs 写入失败: ${e.message}")
+            Log.d("HyperCharge", "PowerManagerHook sysfs 写入失败: ${e.message}")
         }
     }
 }

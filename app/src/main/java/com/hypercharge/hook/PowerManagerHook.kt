@@ -1,6 +1,5 @@
 package com.hypercharge.hook
 
-import android.content.Context
 import android.util.Log
 import com.hypercharge.config.ChargeConfig
 
@@ -27,10 +26,10 @@ object PowerManagerHook {
     private const val TAG = "HyperCharge"
     private const val CLASS_POWER_MANAGER = "com.android.server.power.PowerManagerService"
 
-    fun register(ctx: Context) {
+    fun register() {
         Log.i(TAG, "PowerManagerHook: 开始注册 Hook")
 
-        hookUpdateWakefulnessLocked(ctx)
+        hookUpdateWakefulnessLocked()
         hookIsInteractive()
 
         Log.i(TAG, "PowerManagerHook: Hook 注册完成")
@@ -43,7 +42,7 @@ object PowerManagerHook {
      * 我们在执行后立即重新应用模块的充电设定，
      * 防止亮屏时系统自动降低充电功率。
      */
-    private fun hookUpdateWakefulnessLocked(ctx: Context) {
+    private fun hookUpdateWakefulnessLocked() {
         try {
             val powerServiceClass = Class.forName(CLASS_POWER_MANAGER)
 
@@ -54,7 +53,7 @@ object PowerManagerHook {
             )
 
             wfMethod.hook().after { param ->
-                val config = ChargeConfig.load(ctx)
+                val config = ChargeConfig.load()
                 if (!config.enabled) return@after
 
                 // 确保亮屏状态下的充电电流未被系统调低

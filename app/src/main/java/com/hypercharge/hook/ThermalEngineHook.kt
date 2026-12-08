@@ -59,7 +59,7 @@ object ThermalEngineHook {
                 )
                 .hook()
                 .before { param ->
-                    val config = ChargeConfig.load(null)
+                    val config = ChargeConfig.load()
                     if (!config.enabled) return@before
 
                     // 在系统温控通知到达 BatteryService 之前，
@@ -90,7 +90,7 @@ object ThermalEngineHook {
                 .getDeclaredMethod("getTemperatures")
                 .hook()
                 .after {
-                    val config = ChargeConfig.load(null)
+                    val config = ChargeConfig.load()
                     if (!config.enabled) return@after
 
                     val currentTemp = ChargeMonitor.readTemp()

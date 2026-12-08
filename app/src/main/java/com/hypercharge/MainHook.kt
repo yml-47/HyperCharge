@@ -1,27 +1,19 @@
 package com.hypercharge
 
-import android.annotation.SuppressLint
-import com.highcapable.yukihookapi.YukiHookAPI
-import com.highcapable.yukihookapi.hook.factory.configs
-import com.highcapable.yukihookapi.hook.factory.encase
 import android.util.Log
-import com.highcapable.yukihookapi.hook.xposed.event.HookFrameworkEvents
-import com.highcapable.yukihookapi.hook.xposed.prefs.data.PrefsData
+import com.highcapable.yukihookapi.annotation.xposed.YukiHookXposed82Entry
+import com.highcapable.yukihookapi.hook.xposed.YukiHookXposedModule
 import com.hypercharge.config.ChargeConfig
 import com.hypercharge.hook.BatteryServiceHook
-import com.hypercharge.hook.MtkChargerHook
 import com.hypercharge.hook.PowerManagerHook
 import com.hypercharge.hook.ThermalEngineHook
-import de.robv.android.xposed.IXposedHookLoadPackage
-import de.robv.android.xposed.IXposedHookZygoteInit
-import de.robv.android.xposed.callbacks.XC_LoadPackage
 
 /**
  * ─────────────────────────────────────────────────
- * HyperCharge — LSPosed 模块入口
+ * HyperCharge — LSPosed 模块入口 (YukiHook 1.5.x)
  * ─────────────────────────────────────────────────
  *
- * 基于 YukiHookAPI 框架，专为红米K80至尊（天玑9400+ / HyperOS）适配。
+ * 基于 YukiHookAPI 1.5.1，专为红米K80至尊（天玑9400+ / HyperOS）适配。
  *
  * ┌─ 作用域 ─────────────────────────────────────┐
  * │ android (system_server)                       │
@@ -46,109 +38,68 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
  * @version 1.0.0
  * @target Redmi K80 Ultra (Dimensity 9400+ / HyperOS)
  */
-@SuppressLint("StaticFieldLeak")
-object MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
+@YukiHookXposed82Entry
+object MainHook : YukiHookXposedModule {
 
-    // ── 日志 TAG ──
     private const val TAG = "HyperCharge"
-
-    // ── 目标进程 ──
-    private const val SYSTEM_SERVER = "android"
-
-    // ── 模块版本 ──
     private const val VERSION = "1.0.0"
 
     /**
-     * Zygote 初始化阶段回调。
-     * 在系统启动早期触发，可用于注册全局资源和日志。
+     * 模块初始化阶段。
+     * 在 Zygote 启动时调用，用于配置日志、调试模式等。
+     * 不要在此处执行 Hook 操作。
      */
-    override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam?) {
+    override fun onInit() = configure {
+        // 日志配置
+        debugTag = "HyperCharge-Debug"
+        // 正式发布关闭调试日志
+        isDebug = false
+
         Log.i(TAG, "========================================")
-        Log.i(TAG, "HyperCharge v$VERSION — Zygote 初始化")
+        Log.i(TAG, "HyperCharge v$VERSION — 模块初始化")
         Log.i(TAG, "设备: 红米K80至尊 (天玑9400+)")
         Log.i(TAG, "系统: HyperOS (Android 14)")
         Log.i(TAG, "========================================")
     }
 
     /**
-     * 包加载阶段回调。
-     * 仅在目标进程 (android / system_server) 中注册 Hook。
+     * Hook 加载阶段。
+     * 在目标进程 (system_server) 中注册所有 Hook。
      */
-    override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam?) {
-        if (lpparam == null) return
-
-        // ── 仅处理 system_server ──
-        if (lpparam.packageName != SYSTEM_SERVER) return
-
-        Log.i(TAG, ">>> system_server 已加载，开始注册 Hook")
-
+    override fun onHook() = encase {
         // ═══════════════════════════════════
-        // YukiHookAPI 配置入口
+        // 仅在 system_server 中生效
         // ═══════════════════════════════════
-        YukiHookAPI.configs {
-            // 启用调试日志（正式版可关闭）
-            isDebug = false
+        loadSystem {
+            Log.i(TAG, ">>> system_server 已加载，开始注册 Hook")
 
-            // 日志 TAG
-            debugTag { "HyperCharge-Debug" }
-
-            // 使用 encase 注册 Hook 逻辑
-            encase {
-                // 加载配置（首次运行写入默认值）
-                loadAppHelper()
-                val config = ChargeConfig.load()
-                Log.i(TAG, "配置加载: powerLevel=${config.powerLevel}, " +
-                    "tempThreshold=${config.tempThreshold}°C")
-
-                // ═══════════════════════════════════
-                // 逐个注册 Hook 模块
-                // ═══════════════════════════════════
-
-                // 1. BatteryService — 充电策略拦截（核心）
-                Log.i(TAG, "[1/4] 注册 BatteryServiceHook")
-                BatteryServiceHook.register()
-
-                // 2. PowerManagerService — 亮屏降功率拦截
-                Log.i(TAG, "[2/4] 注册 PowerManagerHook")
-                PowerManagerHook.register()
-
-                // 3. MTK Charger — sysfs 直接控制
-                Log.i(TAG, "[3/4] 注册 MtkChargerHook")
-                MtkChargerHook.register()
-
-                // 4. ThermalEngine — 温控拦截
-                Log.i(TAG, "[4/4] 注册 ThermalEngineHook")
-                ThermalEngineHook.register()
-
-                Log.i(TAG, "========================================")
-                Log.i(TAG, "HyperCharge 全部 Hook 注册完成 ✅")
-                Log.i(TAG, "========================================")
-            }
-        }
-
-        // ═══════════════════════════════════
-        // 框架事件监听
-        // ═══════════════════════════════════
-        HookFrameworkEvents.configs {
-            // 模块被 LSPosed 激活时打印信息
-            onModuleActivate {
-                Log.i(TAG, "HyperCharge 模块已激活 (v$VERSION)")
-                Log.i(TAG, "作用域: android (system_server)")
-            }
-        }
-    }
-
-    /**
-     * 加载模块辅助资源。
-     * 创建默认配置文件等初始化工作。
-     */
-    private fun loadAppHelper() {
-        try {
-            // 确保配置目录存在
+            // 加载配置
             val config = ChargeConfig.load()
-            Log.d(TAG, "配置初始化完成: $config")
-        } catch (e: Exception) {
-            Log.e(TAG, "配置加载异常: ${e.message}")
+            Log.i(TAG, "配置加载: powerLevel=${config.powerLevel}, " +
+                "tempThreshold=${config.tempThreshold}°C")
+
+            // ═══════════════════════════════════
+            // 逐个注册 Hook 模块
+            // ═══════════════════════════════════
+
+            // 1. BatteryService — 充电策略拦截（核心）
+            Log.i(TAG, "[1/3] 注册 BatteryServiceHook")
+            BatteryServiceHook.register()
+
+            // 2. PowerManagerService — 亮屏降功率拦截
+            Log.i(TAG, "[2/3] 注册 PowerManagerHook")
+            PowerManagerHook.register()
+
+            // 3. ThermalEngine — 温控拦截
+            Log.i(TAG, "[3/3] 注册 ThermalEngineHook")
+            ThermalEngineHook.register()
+
+            // MtkChargerHook 是工具类，由 BatteryServiceHook 内部调用，
+            // 不需要单独注册。
+
+            Log.i(TAG, "========================================")
+            Log.i(TAG, "HyperCharge 全部 Hook 注册完成 ✅")
+            Log.i(TAG, "========================================")
         }
     }
 }

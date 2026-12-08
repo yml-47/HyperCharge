@@ -1,6 +1,5 @@
 package com.hypercharge.hook
 
-import android.content.Context
 import android.os.BatteryManager
 import android.util.Log
 import com.highcapable.yukihookapi.hook.param.HookParam
@@ -36,10 +35,10 @@ object BatteryServiceHook {
     /** com.android.server.power.PowerManagerService 类名 */
     private const val CLASS_POWER_SERVICE = "com.android.server.power.PowerManagerService"
 
-    fun register(ctx: Context) {
+    fun register() {
         Log.i(TAG, "BatteryServiceHook: 开始注册 Hook (MTK 平台)")
 
-        hookProcessValuesLocked(ctx)
+        hookProcessValuesLocked()
         hookBatteryPropertiesUpdate()
         hookIsDeviceIdleMode()
 
@@ -53,7 +52,7 @@ object BatteryServiceHook {
      * 我们在其执行后立即注入模块的充电电流设定，
      * 覆盖系统对快充电流的限制。
      */
-    private fun hookProcessValuesLocked(ctx: Context) {
+    private fun hookProcessValuesLocked() {
         try {
             val batteryServiceClass = Class.forName(CLASS_BATTERY_SERVICE)
 
@@ -62,7 +61,7 @@ object BatteryServiceHook {
                 .getDeclaredMethod("processValuesLocked", Boolean::class.javaPrimitiveType!!)
                 .hook()
                 .after { param ->
-                    val config = ChargeConfig.load(ctx)
+                    val config = ChargeConfig.load()
                     if (!config.enabled) return@after
 
                     // 计算当前应该使用的功率档位
@@ -102,7 +101,7 @@ object BatteryServiceHook {
                 .getDeclaredMethod("update", batteryPropsClass)
 
             updateMethod.hook().before { param ->
-                val config = ChargeConfig.load(null)
+                val config = ChargeConfig.load()
                 if (!config.enabled) return@before
 
                 // 修改 BatteryProperties.chargerAcOnline = true

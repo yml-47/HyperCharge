@@ -47,10 +47,12 @@ android {
 dependencies {
     // ── YukiHookAPI LSPosed 核心 (1.5.1) ──
     // compileOnly: Hook API 仅在目标进程生效，不打包进APK
-    // yukihook-core: Hook API 核心 (method/field/constructor hooks)
     compileOnly("com.highcapable.yukihookapi:yukihook-core:1.5.1")
-    // yukihook-runtime-xposed82: Xposed Framework 运行时适配
     compileOnly("com.highcapable.yukihookapi:yukihook-runtime-xposed82:1.5.1")
+    // yukihook-extension-kavaref: KavaRef Hook DSL (Method.hook().before/after)
+    compileOnly("com.highcapable.yukihookapi:yukihook-extension-kavaref:1.5.1")
+    // KavaRef: 现代反射API (resolve/firstMethod/firstField)
+    implementation("com.highcapable:kavaref:2.0.3")
 
     // ── AndroidX 基础 ──
     implementation("androidx.core:core-ktx:1.12.0")

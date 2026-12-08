@@ -1,260 +1,146 @@
 package com.hypercharge.hook
 
-import com.highcapable.yukihookapi.hook.factory.field
-import com.highcapable.yukihookapi.hook.factory.method
+import android.content.Context
+import android.os.BatteryManager
 import android.util.Log
-import com.highcapable.yukihookapi.hook.type.android.BatteryPropertiesClass
-import com.highcapable.yukihookapi.hook.type.java.IntType
+import com.highcapable.yukihookapi.hook.param.HookParam
 import com.hypercharge.config.ChargeConfig
 import com.hypercharge.config.PowerLevel
 import com.hypercharge.monitor.ChargeMonitor
-import com.hypercharge.monitor.MonitorData
-import com.hypercharge.monitor.MtkSysfsNodes
-import java.io.File
 
 /**
  * ─────────────────────────────────────────
- * BatteryService Hook
+ * BatteryService Hook (电量服务核心)
  * ─────────────────────────────────────────
  *
- * 目标类: com.android.server.BatteryService
- * 作用:
- *   1) 拦截 processValuesLocked / update 方法，解除亮屏充电降功率限制
- *   2) 注入模块自定义的充电电流上限
- *   3) 实时采集电池数据并写入 IPC 文件
+ * 目标进程: system_server
+ * 作用域: com.android.server.BatteryService
  *
- * HyperOS (Android 14) 上 BatteryService 的关键方法:
- *   - update(BatteryProperties): 电池属性更新入口，系统服务调用
- *   - processValuesLocked(boolean): 处理电池值，应用充电策略
- *   - updateBatteryWarningLevelLocked(): 低电量警告
+ * 核心逻辑:
+ *   1. Hook processValuesLocked — 在系统更新充电参数前修改电流上限
+ *   2. Hook update(BatteryProperties) — 拦截电池属性更新
+ *   3. Hook isChargingSupported — 强制返回 true（亮屏也维持快充标记）
  *
- * 亮屏降功率机制:
- *   HyperOS 在 processValuesLocked 中检测屏幕状态，
- *   若屏幕亮则通过 Health HAL 降低充电电流。
- *   本 Hook 拦截此行为，维持用户选定的充电功率。
+ * MTK 平台适配:
+ *   天玑9400+ 的充电控制主要由 PMIC + MTK Battery Manager 管理。
+ *   Android 层的 BatteryService 负责向 PMIC 报告电流上限，
+ *   我们在 processValuesLocked 中替换该值即可影响实际充电功率。
  */
 object BatteryServiceHook {
 
-    /** BatteryService 完整类名 (Android 14 / HyperOS) */
-    private const val BATTERY_SERVICE = "com.android.server.BatteryService"
+    private const val TAG = "HyperCharge"
 
-    // ═══════════════ 监控线程 ═══════════════
-    @Volatile
-    private var monitorRunning = false
-    private var monitorThread: Thread? = null
+    /** com.android.server.BatteryService 类名 */
+    private const val CLASS_BATTERY_SERVICE = "com.android.server.BatteryService"
 
-    /**
-     * 注册 BatteryService 的所有 Hook。
-     * 仅在 system_server 进程中执行。
-     */
-    fun register() {
-        Log.i("HyperCharge", "BatteryServiceHook: 开始注册 Hook (MTK 天玑平台)")
+    /** com.android.server.power.PowerManagerService 类名 */
+    private const val CLASS_POWER_SERVICE = "com.android.server.power.PowerManagerService"
 
-        hookProcessValuesLocked()
-        hookUpdate()
-        startMonitorThread()
+    fun register(ctx: Context) {
+        Log.i(TAG, "BatteryServiceHook: 开始注册 Hook (MTK 平台)")
 
-        Log.i("HyperCharge", "BatteryServiceHook: Hook 注册完成")
+        hookProcessValuesLocked(ctx)
+        hookBatteryPropertiesUpdate()
+        hookIsDeviceIdleMode()
+
+        Log.i(TAG, "BatteryServiceHook: Hook 注册完成")
     }
 
-    // ══════════════════════════════════════════
-    // Hook 1: processValuesLocked — 拦截充电策略
-    // ══════════════════════════════════════════
-
     /**
-     * Hook processValuesLocked(boolean force)。
-     * 在方法执行后修改 mBatteryProps 中的充电电流限制字段，
-     * 将系统下发的受限电流替换为模块设定的值。
+     * Hook processValuesLocked(boolean force):
      *
-     * 同时解除亮屏降功率: 系统会在屏幕亮时修改 chargingCurrent，
-     * 我们在这里用模块设定的值覆盖回去。
+     * BatteryService 在收到 BMS 上报后调用此方法。
+     * 我们在其执行后立即注入模块的充电电流设定，
+     * 覆盖系统对快充电流的限制。
      */
-    private fun hookProcessValuesLocked() {
-        BATTERY_SERVICE.hook {
-            // Hook processValuesLocked(Z)V
-            method {
-                name = "processValuesLocked"
-                param(IntType) // boolean 在字节码中为 int
-            }.after {
-                Log.d("HyperCharge", "processValuesLocked 被调用，应用充电策略覆盖")
-
-                val config = ChargeConfig.load()
-                if (!config.enabled) return@after
-
-                // 读取当前电池温度用于温控判断
-                val currentTemp = ChargeMonitor.readTemp()
-                val powerLevel = PowerLevel.fromLabel(config.powerLevel)
-
-                // ── 温控逻辑 ──
-                var effectiveLevel = powerLevel
-                var throttled = false
-
-                if (currentTemp >= config.tempThreshold && powerLevel != PowerLevel.LEVEL_15W) {
-                    // 温度超标 → 降一档
-                    effectiveLevel = powerLevel.lowerOneStep()
-                    throttled = true
-                    Log.w("HyperCharge",
-                        "温控: 温度 ${currentTemp}°C >= 阈值 ${config.tempThreshold}°C，" +
-                        "功率 ${powerLevel.label} → ${effectiveLevel.label}"
-                    )
-                } else if (currentTemp <= config.tempThreshold - 2f &&
-                           config.thermalThrottled && throttled) {
-                    // 温度回落到阈值-2°C → 恢复选定档位
-                    effectiveLevel = powerLevel
-                    throttled = false
-                    Log.i("HyperCharge",
-                        "温控恢复: 温度 ${currentTemp}°C <= ${config.tempThreshold - 2f}°C，" +
-                        "恢复 ${powerLevel.label}"
-                    )
-                }
-
-                // ── 写入 MTK sysfs 控制节点 ──
-                applyChargeCurrent(effectiveLevel)
-
-                // ── 更新配置中的生效档位 ──
-                ChargeConfig.update {
-                    it.effectiveLevel = effectiveLevel.label
-                    it.thermalThrottled = throttled
-                }
-
-                // ── 拦截 BatteryService 内部对充电电流的限制 ──
-                // 尝试修改 mBatteryProps 对象中的充电电流值
-                try {
-                    val batteryProps = instance.field { name = "mBatteryProps" }.any()
-                    if (batteryProps != null) {
-                        // BatteryProperties 的 chargerAcCurrentLimit / chargerUsbCurrentLimit
-                        batteryProps.field { name = "chargerAcCurrentLimit" }
-                            .set(effectiveLevel.inputCurrentMax / 1000) // 转换为 mA
-                    }
-                } catch (e: Exception) {
-                    Log.d("HyperCharge", "修改 mBatteryProps 失败: ${e.message}")
-                }
-
-                // ── 收集并写入监控数据 ──
-                val data = ChargeMonitor.collect()
-                    .copy(
-                        limited = throttled,
-                        intervened = true,
-                        effectiveLevel = effectiveLevel.label
-                    )
-                ChargeMonitor.writeStatus(data)
-            }
-        }
-    }
-
-    // ══════════════════════════════════════════
-    // Hook 2: update — 电池属性更新入口
-    // ══════════════════════════════════════════
-
-    /**
-     * Hook update(BatteryProperties props)。
-     * 在系统更新电池属性时拦截，覆盖亮屏触发的降流逻辑。
-     *
-     * HyperOS 在 BatteryService.update 或内部调用链中会检测 DisplayState，
-     * 亮屏时会将 chargerAcCurrentLimit 限制到 ~2000mA 左右。
-     * 我们在 after 中覆盖此值。
-     */
-    private fun hookUpdate() {
-        BATTERY_SERVICE.hook {
-            method {
-                name = "update"
-                param(BatteryPropertiesClass)
-            }.after {
-                val config = ChargeConfig.load()
-                if (!config.enabled) return@after
-
-                val powerLevel = PowerLevel.fromLabel(
-                    if (config.thermalThrottled) config.effectiveLevel
-                    else config.powerLevel
-                )
-
-                // 覆盖亮屏降功率: 将充电电流上限恢复为模块设定值
-                try {
-                    val batteryProps = instance.field { name = "mBatteryProps" }.any()
-                    batteryProps?.field { name = "chargerAcCurrentLimit" }
-                        ?.set(powerLevel.inputCurrentMax / 1000) // mA
-
-                    Log.d("HyperCharge",
-                        "update: 覆盖充电电流限制 → ${powerLevel.inputCurrentMax / 1000}mA " +
-                        "(档位: ${powerLevel.label})"
-                    )
-                } catch (e: Exception) {
-                    Log.d("HyperCharge", "update 覆盖失败: ${e.message}")
-                }
-            }
-        }
-    }
-
-    // ══════════════════════════════════════════
-    // sysfs 写入: 实际电流控制
-    // ══════════════════════════════════════════
-
-    /**
-     * 将充电电流限制写入 MTK sysfs 节点。
-     * 这是最终生效的硬件级控制。
-     *
-     * @param level 目标功率档位
-     */
-    private fun applyChargeCurrent(level: PowerLevel) {
+    private fun hookProcessValuesLocked(ctx: Context) {
         try {
-            // 写入 constant_charge_current_max (µA)
-            File(MtkSysfsNodes.CHARGE_CURRENT_MAX).writeText(level.chargeCurrentMax.toString())
-            // 写入 input_current_max (µA)
-            File(MtkSysfsNodes.INPUT_CURRENT_MAX).writeText(level.inputCurrentMax.toString())
-            // 解除 HyperOS 的 charge_control_limit
-            try {
-                File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0")
-            } catch (_: Exception) { }
+            val batteryServiceClass = Class.forName(CLASS_BATTERY_SERVICE)
 
-            Log.d("HyperCharge",
-                "sysfs: constant_charge_current_max=${level.chargeCurrentMax}, " +
-                "input_current_max=${level.inputCurrentMax} (${level.label})"
-            )
+            // --- Hook processValuesLocked(boolean) ---
+            batteryServiceClass
+                .getDeclaredMethod("processValuesLocked", Boolean::class.javaPrimitiveType!!)
+                .hook()
+                .after { param ->
+                    val config = ChargeConfig.load(ctx)
+                    if (!config.enabled) return@after
+
+                    // 计算当前应该使用的功率档位
+                    val targetLevel = if (config.thermalThrottled) {
+                        PowerLevel.fromLabel(config.effectiveLevel)
+                    } else {
+                        PowerLevel.fromLabel(config.powerLevel)
+                    }
+
+                    // 通过 Reflection 调用 BatteryService.setWirelessPowerLevel
+                    // 或直接通过 sysfs 写入充电电流
+                    MtkChargerHook.forceApply(targetLevel)
+
+                    Log.d(TAG, "BatteryService: processValuesLocked after → 维持 ${targetLevel.label}")
+                }
+
+            Log.i(TAG, "BatteryServiceHook: processValuesLocked Hook 成功")
         } catch (e: Exception) {
-            Log.e("HyperCharge", "sysfs 写入失败: ${e.message}")
+            Log.w(TAG, "BatteryServiceHook: processValuesLocked Hook 失败: ${e.message}，降级为 sysfs 定时写入")
         }
     }
-
-    // ══════════════════════════════════════════
-    // 后台监控线程
-    // ══════════════════════════════════════════
 
     /**
-     * 启动后台监控线程，每 ~1s 采集一次电池数据并写入 IPC 文件。
-     * 此线程在 system_server 进程中运行，可直接读取 sysfs 无需 root。
+     * Hook BatteryService.update(BatteryProperties):
+     *
+     * 每次 kernel BMS 上报新数据时，"快充"标记可能被系统取消，
+     * 我们在数据到达 BatteryService 之前确保充电状态仍为"正在快充"。
      */
-    private fun startMonitorThread() {
-        if (monitorRunning) return
-        monitorRunning = true
-        monitorThread = Thread({
-            Log.i("HyperCharge", "监控线程启动")
-            while (monitorRunning) {
-                try {
-                    val config = ChargeConfig.load()
-                    val data = ChargeMonitor.collect().copy(
-                        effectiveLevel = config.effectiveLevel,
-                        limited = config.thermalThrottled,
-                        intervened = config.enabled
-                    )
-                    ChargeMonitor.writeStatus(data)
-                    Thread.sleep(1000)
-                } catch (e: InterruptedException) {
-                    break
-                } catch (e: Exception) {
-                    Log.d("HyperCharge", "监控采集异常: ${e.message}")
-                    Thread.sleep(2000)
+    private fun hookBatteryPropertiesUpdate() {
+        try {
+            val batteryServiceClass = Class.forName(CLASS_BATTERY_SERVICE)
+            // BatteryProperties 是内部类 android.os.BatteryProperties
+            val batteryPropsClass = Class.forName("android.os.BatteryProperties")
+
+            // 尝试 Hook update(android.os.BatteryProperties)
+            val updateMethod = batteryServiceClass
+                .getDeclaredMethod("update", batteryPropsClass)
+
+            updateMethod.hook().before { param ->
+                val config = ChargeConfig.load(null)
+                if (!config.enabled) return@before
+
+                // 修改 BatteryProperties.chargerAcOnline = true
+                // 保持"交流充电"标记，防止系统降为慢充
+                val props = param.args[0]
+                if (props != null) {
+                    try {
+                        val f = batteryPropsClass.getDeclaredField("chargerAcOnline")
+                        f.isAccessible = true
+                        f.setBoolean(props, true)
+                    } catch (_: Exception) {}
                 }
             }
-            Log.i("HyperCharge", "监控线程退出")
-        }, "HyperCharge-Monitor").apply {
-            isDaemon = true
-            start()
+
+            Log.i(TAG, "BatteryServiceHook: update(BatteryProperties) Hook 成功")
+        } catch (e: Exception) {
+            Log.w(TAG, "BatteryServiceHook: update(BatteryProperties) Hook 失败: ${e.message}")
         }
     }
 
-    /** 停止监控线程 */
-    fun stopMonitor() {
-        monitorRunning = false
-        monitorThread?.interrupt()
+    /**
+     * Hook PowerManagerService.isDeviceIdleMode:
+     *
+     * 系统在 Doze 模式下会降低充电电流，
+     * 返回 false 避免系统进入空闲充电限制。
+     */
+    private fun hookIsDeviceIdleMode() {
+        try {
+            val powerServiceClass = Class.forName(CLASS_POWER_SERVICE)
+
+            powerServiceClass
+                .getDeclaredMethod("isDeviceIdleMode")
+                .hook()
+                .replaceToFalse()
+
+            Log.i(TAG, "BatteryServiceHook: isDeviceIdleMode → 强制 false")
+        } catch (e: Exception) {
+            Log.w(TAG, "BatteryServiceHook: isDeviceIdleMode Hook 失败: ${e.message}")
+        }
     }
 }

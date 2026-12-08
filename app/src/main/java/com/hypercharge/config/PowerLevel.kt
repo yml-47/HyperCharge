@@ -35,6 +35,18 @@ enum class PowerLevel(
     /** 120W 极速快充 (~20V/6A 双电芯，K80至尊满血档) */
     LEVEL_120W("120W", 6_000_000, 6_000_000);
 
+    /** 电流值 (mA)，用于 sysfs 写入（某些节点以 mA 为单位） */
+    val currentMa: Int get() = chargeCurrentMax / 1000
+
+    /** 估算电压值 (mV)，用于 sysfs 恒压节点 */
+    val voltageMv: Int get() = when (this) {
+        LEVEL_15W -> 5_000
+        LEVEL_30W -> 9_000
+        LEVEL_60W -> 20_000
+        LEVEL_90W -> 20_000
+        LEVEL_120W -> 20_000
+    }
+
     companion object {
         fun fromLabel(label: String): PowerLevel =
             entries.firstOrNull { it.label == label } ?: LEVEL_120W

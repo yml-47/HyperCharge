@@ -1,8 +1,6 @@
 package com.hypercharge.hook
 
 import android.util.Log
-import com.highcapable.yukihookapi.hook.factory.field
-import com.highcapable.yukihookapi.hook.factory.method
 import com.hypercharge.config.ChargeConfig
 import com.hypercharge.config.PowerLevel
 import com.hypercharge.monitor.ChargeMonitor
@@ -29,35 +27,39 @@ import com.hypercharge.monitor.ChargeMonitor
  */
 object ThermalEngineHook {
 
+    private const val TAG = "HyperCharge"
+
     /** ThermalManagerService 类名 */
-    private const val THERMAL_SERVICE = "com.android.server.thermal.ThermalManagerService"
+    private const val CLASS_THERMAL_SERVICE = "com.android.server.thermal.ThermalManagerService"
 
     /** MTK Thermal HAL 服务 (Java 侧) */
-    private const val MTK_THERMAL_SERVICE = "vendor.mediatek.hardware.thermal.V2_0.IThermal"
+    private const val CLASS_MTK_THERMAL = "vendor.mediatek.hardware.thermal.V2_0.IThermal"
 
     fun register() {
-        Log.i("HyperCharge", "ThermalEngineHook: 开始注册 Hook (MTK 平台)")
+        Log.i(TAG, "ThermalEngineHook: 开始注册 Hook (MTK 平台)")
 
         hookThermalThrottling()
-        hookMtkThermal()
+        hookMtkThermalHal()
 
-        Log.i("HyperCharge", "ThermalEngineHook: Hook 注册完成")
+        Log.i(TAG, "ThermalEngineHook: Hook 注册完成")
     }
 
     /**
      * Hook ThermalManagerService 中对充电电流的温控限制。
-     *
-     * ThermalManagerService 在收到温控事件后，会调用 BatteryService
-     * 相关方法限制充电电流。我们在其调用链上拦截。
      */
     private fun hookThermalThrottling() {
         try {
-            THERMAL_SERVICE.hook {
-                // Hook notifyThrottling — 温控通知入口
-                method {
-                    name = "notifyThrottling"
-                }.before {
-                    val config = ChargeConfig.load()
+            val thermalServiceClass = Class.forName(CLASS_THERMAL_SERVICE)
+
+            // Hook notifyThrottling — 温控通知入口
+            thermalServiceClass
+                .getDeclaredMethod("notifyThrottling",
+                    Class.forName("android.os.Temperature"),
+                    Int::class.javaPrimitiveType!!
+                )
+                .hook()
+                .before { param ->
+                    val config = ChargeConfig.load(null)
                     if (!config.enabled) return@before
 
                     // 在系统温控通知到达 BatteryService 之前，
@@ -67,41 +69,40 @@ object ThermalEngineHook {
                         else config.powerLevel
                     )
                     MtkChargerHook.forceApply(level)
-                    Log.d("HyperCharge", "ThermalEngine: 温控通知拦截，维持模块设定 ${level.label}")
+                    Log.d(TAG, "ThermalEngine: 温控通知拦截，维持 ${level.label}")
                 }
-            }
+
+            Log.i(TAG, "ThermalEngineHook: notifyThrottling Hook 成功")
         } catch (e: Exception) {
-            Log.w("HyperCharge", "ThermalManagerService Hook 失败: ${e.message}，继续使用 sysfs 直控")
+            Log.w(TAG, "ThermalManagerService Hook 失败: ${e.message}，继续使用 sysfs 直控")
         }
     }
 
     /**
      * Hook MTK 定制的 Thermal HAL。
      * 天玑平台在 HAL 层有充电电流限制逻辑，此处尝试拦截。
-     *
-     * 注: HAL 通常以 native 代码实现，Java Hook 可能无法覆盖。
-     * 若 Hook 失败，降级为定时 sysfs 写入（已在 BatteryServiceHook 中实现）。
      */
-    private fun hookMtkThermal() {
+    private fun hookMtkThermalHal() {
         try {
-            MTK_THERMAL_SERVICE.hook {
-                method {
-                    name = "getTemperatures"
-                }.after {
-                    val config = ChargeConfig.load()
+            val mtkThermalClass = Class.forName(CLASS_MTK_THERMAL)
+
+            mtkThermalClass
+                .getDeclaredMethod("getTemperatures")
+                .hook()
+                .after {
+                    val config = ChargeConfig.load(null)
                     if (!config.enabled) return@after
 
-                    // 每次温控 HAL 被查询时，确保充电电流未被降低
                     val currentTemp = ChargeMonitor.readTemp()
                     if (currentTemp > 0f && currentTemp < config.tempThreshold) {
                         val level = PowerLevel.fromLabel(config.powerLevel)
                         MtkChargerHook.forceApply(level)
                     }
                 }
-            }
+
+            Log.i(TAG, "ThermalEngineHook: MTK Thermal HAL Hook 成功")
         } catch (e: Exception) {
-            Log.d("HyperCharge", "MTK Thermal HAL Hook 不可用 (HAL native 实现): ${e.message}")
-            // 不报错，sysfs 直控作为后备方案
+            Log.d(TAG, "MTK Thermal HAL Hook 不可用 (HAL native 实现): ${e.message}")
         }
     }
 }

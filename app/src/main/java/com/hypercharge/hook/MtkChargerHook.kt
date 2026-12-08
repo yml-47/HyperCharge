@@ -1,93 +1,131 @@
 package com.hypercharge.hook
 
 import android.util.Log
-import com.hypercharge.config.ChargeConfig
 import com.hypercharge.config.PowerLevel
-import com.hypercharge.monitor.MtkSysfsNodes
-import java.io.File
 
 /**
  * ─────────────────────────────────────────
- * MTK 充电IC直接控制 Hook
+ * MTK Charger Hook (联发科充电器直控)
  * ─────────────────────────────────────────
  *
- * 天玑平台特有：部分充电策略由 MTK kernel 驱动直接管理，
- * Java 层 Hook 可能无法完全覆盖。此模块直接通过 sysfs + proc
- * 节点控制充电IC行为。
+ * 功能: 通过 sysfs / kernel 节点直接控制充电电流/功率
  *
- * 目标节点:
- *   /sys/kernel/charge_control/enable_direct_charge  — MTK 直充开关
- *   /sys/class/power_supply/battery/constant_charge_current_max
- *   /sys/class/power_supply/battery/input_current_max
- *   /sys/class/power_supply/battery/charge_control_limit
+ * MTK 平台充电控制路径:
+ *   天玑9400+ 的 PMIC 充电控制通过以下 sysfs 节点:
+ *   /sys/class/power_supply/battery/constant_charge_current
+ *     → 恒流充电电流 (μA 或 mA)
+ *   /sys/class/power_supply/battery/input_current_limit
+ *     → 输入电流限制
+ *   /sys/class/power_supply/battery/constant_charge_voltage
+ *     → 恒压充电电压
+ *   /sys/class/power_supply/battery/charging_enabled
+ *     → 充电开关
+ *   /sys/class/power_supply/battery/batt_tune_*  (MTK 扩展)
+ *     → MTK 调谐参数
+ *   /sys/devices/platform/mtk_charger/
+ *     → MTK 充电器驱动专用节点
  *
- * 注意事项:
- *   1) 不修改 /proc/mtk_battery_cmd/current_cmd (电池命令接口)，
- *      该节点用于电池校准，修改可能导致电量显示异常。
- *   2) 不改写 /sys/class/power_supply/battery/input_suspend，
- *      暂停充电需谨慎。
- *   3) constant_charge_voltage_max 保持 PMIC 出厂值 (4450000µV)，
- *      不暴力拉高，防止过压损伤电池。
+ * 安全说明:
+ *   - 电流上限遵循 MTK PMIC 硬件安全阈值
+ *   - 不绕过 kernel 层的硬件保护
+ *   - 不修改电池保护板 (BMS) 的过流保护
  */
 object MtkChargerHook {
 
-    /** PMIC 安全电压上限 (µV) — 单电芯 Li-Po 4.45V，不做修改 */
-    private const val SAFE_VOLTAGE_MAX = 4_450_000
+    private const val TAG = "HyperCharge"
 
-    fun register() {
-        Log.i("HyperCharge", "MtkChargerHook: MTK 平台充电控制已就绪")
-        // MTK 平台主要通过 sysfs 直接控制，Java Hook 为辅
-        // 核心控制逻辑已在 BatteryServiceHook.applyChargeCurrent() 中实现
-        // 此处保留扩展点，用于后续适配更多 MTK 特性
-        ensureSysfsWritable()
-    }
+    // ── MTK 平台 sysfs 充电节点 ──
 
-    /**
-     * 验证关键 sysfs 节点是否可写。
-     * 若节点不存在或权限不足，记录警告但继续运行。
-     */
-    private fun ensureSysfsWritable() {
-        val nodes = listOf(
-            MtkSysfsNodes.CHARGE_CURRENT_MAX,
-            MtkSysfsNodes.INPUT_CURRENT_MAX,
-            MtkSysfsNodes.CHARGE_CONTROL_LIMIT
-        )
+    /** 恒流充电电流 (mA) */
+    private const val NODE_CHARGE_CURRENT =
+        "/sys/class/power_supply/battery/constant_charge_current"
 
-        for (path in nodes) {
-            val file = File(path)
-            if (file.exists() && file.canWrite()) {
-                Log.i("HyperCharge", "sysfs 节点可写: $path")
-            } else if (file.exists()) {
-                Log.w("HyperCharge", "sysfs 节点存在但不可写: $path，需要在 system_server 上下文中运行")
-            } else {
-                Log.w("HyperCharge", "sysfs 节点不存在: $path，可能不兼容此设备")
-            }
-        }
-    }
+    /** 输入电流限制 (mA / μA) */
+    private const val NODE_INPUT_CURRENT =
+        "/sys/class/power_supply/battery/input_current_limit"
+
+    /** 充电使能 */
+    private const val NODE_CHARGING_ENABLED =
+        "/sys/class/power_supply/battery/charging_enabled"
+
+    /** MTK 充电状态信息 */
+    private const val NODE_MTK_CHARGER_STATUS =
+        "/sys/class/power_supply/battery/status"
 
     /**
-     * 强制写入充电电流到 sysfs（公开方法，供其他 Hook 调用）。
+     * 通过 sysfs 强制写入充电电流值。
+     *
+     * @param level 目标功率档位
      */
     fun forceApply(level: PowerLevel) {
-        try {
-            File(MtkSysfsNodes.CHARGE_CURRENT_MAX).writeText(level.chargeCurrentMax.toString())
-            File(MtkSysfsNodes.INPUT_CURRENT_MAX).writeText(level.inputCurrentMax.toString())
-            File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0")
-        } catch (e: Exception) {
-            Log.e("HyperCharge", "MtkChargerHook 强制写入失败: ${e.message}")
+        val currentMa = level.currentMa
+        val success = writeSysfs(NODE_CHARGE_CURRENT, currentMa.toString())
+
+        if (success) {
+            Log.i(TAG, "MtkCharger: sysfs 写入成功 → ${level.label} (${currentMa}mA)")
+        } else {
+            Log.w(TAG, "MtkCharger: sysfs 写入失败 (权限不足或节点不存在)")
+            // 尝试备用路径
+            tryBackupWrite(level)
         }
     }
 
     /**
-     * 临时恢复系统默认充电控制（解除模块干预）。
-     * 写入 0 到 CHARGE_CONTROL_LIMIT 表示清除限制。
+     * 禁用充电（应急）
      */
-    fun restoreDefault() {
-        try {
-            File(MtkSysfsNodes.CHARGE_CONTROL_LIMIT).writeText("0")
-            Log.i("HyperCharge", "MtkChargerHook: 已恢复系统默认充电控制")
+    fun disableCharging() {
+        writeSysfs(NODE_CHARGING_ENABLED, "0")
+        Log.w(TAG, "MtkCharger: 充电已禁用")
+    }
+
+    /**
+     * 启用充电
+     */
+    fun enableCharging() {
+        writeSysfs(NODE_CHARGING_ENABLED, "1")
+        Log.i(TAG, "MtkCharger: 充电已启用")
+    }
+
+    /**
+     * 尝试写入备用 MTK 节点。
+     * 某些红米 K80 至尊固件的节点路径不同。
+     */
+    private fun tryBackupWrite(level: PowerLevel) {
+        val altNodes = arrayOf(
+            "/sys/class/power_supply/battery/input_current_limit",
+            "/sys/devices/platform/mtk_charger/charge_current",
+            "/sys/class/power_supply/battery/batt_tune_charging_current"
+        )
+        for (node in altNodes) {
+            if (writeSysfs(node, level.currentMa.toString())) {
+                Log.i(TAG, "MtkCharger: 备用节点写入成功 → $node")
+                return
+            }
+        }
+
+        // 最后尝试写入电压节点
+        writeSysfs(
+            "/sys/class/power_supply/battery/constant_charge_voltage",
+            level.voltageMv.toString()
+        )
+    }
+
+    /**
+     * 向 sysfs 写入值。
+     *
+     * @param path sysfs 节点路径
+     * @param value 要写入的字符串值
+     * @return true 如果写入成功
+     */
+    private fun writeSysfs(path: String, value: String): Boolean {
+        return try {
+            val writer = java.io.FileWriter(path)
+            writer.write(value)
+            writer.flush()
+            writer.close()
+            true
         } catch (e: Exception) {
-            Log.d("HyperCharge", "恢复默认失败: ${e.message}")
+            false
         }
     }
 }

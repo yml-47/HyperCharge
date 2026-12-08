@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- LSPosed 推荐作用域：仅 Hook 系统电池/电源相关进程 -->
+    <!-- 不触碰第三方应用，最小权限原则 -->
+    <string-array name="xposed_scope">
+        <!-- Android 系统框架 (system_server 所在进程) -->
+        <item>android</item>
+        <!-- 系统 UI（可能涉及充电动画/通知） -->
+        <item>com.android.systemui</item>
+    </string-array>
+</resources>

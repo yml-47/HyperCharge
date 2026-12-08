@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色主题色板（匹配截图暗色背景风格） -->
+    <color name="background_primary">#FF1A1A2E</color>
+    <color name="background_secondary">#FF16213E</color>
+    <color name="background_card">#FF0F3460</color>
+    <color name="surface">#FF1F3050</color>
+    <color name="text_primary">#FFE8E8E8</color>
+    <color name="text_secondary">#FF8899AA</color>
+    <color name="accent">#FF00D4AA</color>
+    <color name="accent_warn">#FFFF9500</color>
+    <color name="accent_danger">#FFFF375F</color>
+    <color name="chart_power">#FFFFD60A</color>
+    <color name="chart_voltage">#FF30D158</color>
+    <color name="chart_temp">#FFFF375F</color>
+    <color name="log_bg">#FF0A0A1A</color>
+    <color name="log_text">#FFAAAAAA</color>
+    <color name="log_text_highlight">#FF00D4AA</color>
+</resources>
